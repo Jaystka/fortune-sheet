@@ -1,0 +1,63 @@
+# Deployment mandiri: aplikasi + MongoDB (volume persisten, jaringan internal).
+#   cp .env.example .env   # isi MONGO_ROOT_PASSWORD, ADMIN_*, SESSION_SECRET, APP_URL
+#   docker compose up -d --build
+# Untuk MongoDB eksternal gunakan: docker compose -f docker-compose.app-only.yml up -d --build
+name: fortune-sheet
+
+services:
+  app:
+    build: .
+    image: fortune-sheet:latest
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "3000"
+      APP_URL: ${APP_URL:-http://localhost:3000}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      MONGODB_URI: mongodb://${MONGO_ROOT_USERNAME:-fortune}:${MONGO_ROOT_PASSWORD:?isi MONGO_ROOT_PASSWORD di .env}@mongo:27017/${MONGODB_DATABASE:-fortune}?authSource=admin
+      MONGODB_DATABASE: ${MONGODB_DATABASE:-fortune}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:?isi ADMIN_EMAIL di .env}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?isi ADMIN_PASSWORD di .env}
+      SESSION_SECRET: ${SESSION_SECRET:?isi SESSION_SECRET di .env}
+      ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-false}
+      SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-168}
+      MAX_DOCUMENT_BYTES: ${MAX_DOCUMENT_BYTES:-12582912}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    ports:
+      - "${APP_PORT:-3000}:3000"
+    networks: [internal]
+    stop_grace_period: 15s
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USERNAME:-fortune}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?isi MONGO_ROOT_PASSWORD di .env}
+    volumes:
+      - mongo-data:/data/db
+    networks: [internal]
+    # tidak ada "ports": MongoDB hanya dapat dijangkau dari jaringan internal compose
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --eval \"db.adminCommand('ping').ok\" -u \"$$MONGO_INITDB_ROOT_USERNAME\" -p \"$$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin | grep -q 1"]
+      interval: 10s
+      timeout: 5s
+      start_period: 20s
+      retries: 6
+
+networks:
+  internal:
+    driver: bridge
+
+volumes:
+  mongo-data:

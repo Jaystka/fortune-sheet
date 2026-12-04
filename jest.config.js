@@ -19,6 +19,9 @@ pkgList.forEach((shortName) => {
 
 module.exports = {
   collectCoverageFrom: ["packages/**/src/**/*.{ts,tsx}"],
+  // apps/* have their own runners (node:test for the server, see apps/server)
+  testPathIgnorePatterns: ["/node_modules/", "<rootDir>/apps/"],
+  modulePathIgnorePatterns: ["<rootDir>/apps/server/dist"],
   testEnvironment: "jsdom",
   moduleNameMapper,
   moduleFileExtensions: ["js", "jsx", "ts", "tsx"],

@@ -1,0 +1,33 @@
+# Hanya container aplikasi; MongoDB dikelola terpisah (mis. service MongoDB di Dokploy).
+# Isi MONGODB_URI di .env, lalu: docker compose -f docker-compose.app-only.yml up -d --build
+name: fortune-sheet-app
+
+services:
+  app:
+    build: .
+    image: fortune-sheet:latest
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "3000"
+      APP_URL: ${APP_URL:?isi APP_URL di .env}
+      TRUST_PROXY: ${TRUST_PROXY:-true}
+      MONGODB_URI: ${MONGODB_URI:?isi MONGODB_URI di .env}
+      MONGODB_DATABASE: ${MONGODB_DATABASE:-fortune}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      SESSION_SECRET: ${SESSION_SECRET:?isi SESSION_SECRET di .env}
+      ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-false}
+      SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-168}
+      MAX_DOCUMENT_BYTES: ${MAX_DOCUMENT_BYTES:-12582912}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    ports:
+      - "${APP_PORT:-3000}:3000"
+    stop_grace_period: 15s
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3

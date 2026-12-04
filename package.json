@@ -3,7 +3,8 @@
   "private": true,
   "version": "0.1.0",
   "workspaces": [
-    "packages/*"
+    "packages/*",
+    "apps/*"
   ],
   "repository": "https://github.com/ruilisi/fortune-sheet",
   "license": "MIT",
@@ -17,7 +18,13 @@
     "postinstall": "lerna run build --scope=@fortune-sheet/formula-parser",
     "publish": "npm publish packages/core --registry 'https://registry.npmjs.org' && npm publish packages/react --registry 'https://registry.npmjs.org'",
     "test": "jest",
-    "coverage": "jest --coverage"
+    "coverage": "jest --coverage",
+    "app:dev:server": "yarn workspace @fortune-sheet/app-server dev",
+    "app:dev:web": "yarn workspace @fortune-sheet/app-web dev",
+    "app:build": "yarn workspace @fortune-sheet/app-server build && yarn workspace @fortune-sheet/app-web build",
+    "app:typecheck": "yarn workspace @fortune-sheet/app-server typecheck && yarn workspace @fortune-sheet/app-web typecheck",
+    "app:test": "yarn workspace @fortune-sheet/app-server test",
+    "app:start": "node apps/server/dist/index.js"
   },
   "devDependencies": {
     "@babel/core": "^7.20.7",
@@ -53,7 +60,7 @@
     "father-build": "1.22.5",
     "identity-obj-proxy": "^3.0.0",
     "jest": "^29.3.1",
-  "jest-canvas-mock": "^2.4.0",
+    "jest-canvas-mock": "^2.4.0",
     "jest-environment-jsdom": "^29.3.1",
     "jsonc-eslint-parser": "^2.1.0",
     "lerna": "^4.0.0",
