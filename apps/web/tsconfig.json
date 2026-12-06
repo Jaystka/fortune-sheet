@@ -14,9 +14,10 @@
     "types": ["vite/client"],
     "baseUrl": ".",
     "paths": {
+      "@engine/*": ["../server/src/shared/*"],
       "@fortune-sheet/core": ["../../packages/core/src"],
       "@fortune-sheet/react": ["../../packages/react/src"]
     }
   },
-  "include": ["src"]
+  "include": ["src", "../server/src/shared"]
 }

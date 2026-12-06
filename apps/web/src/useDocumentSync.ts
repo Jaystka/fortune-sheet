@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Op, Sheet } from "@fortune-sheet/core";
 import type { WorkbookInstance } from "@fortune-sheet/react";
-import { api, ApiError, Collaborator } from "./api";
+import { api, ApiError, Collaborator, getEmbedToken } from "./api";
 
 export type Conn = "connecting" | "live" | "offline";
 export type SaveStatus = "saved" | "dirty" | "saving" | "failed" | "conflict";
@@ -19,7 +19,7 @@ export type LoadedDoc = {
 const DEBOUNCE_MS = 1500;
 const MAX_WAIT_MS = 8000;
 
-function toStored(sheets: Sheet[]): any[] {
+export function toStored(sheets: Sheet[]): any[] {
   return sheets.map((s: any) => {
     const { data, ...rest } = s;
     if (Array.isArray(data)) {
@@ -37,7 +37,21 @@ function toStored(sheets: Sheet[]): any[] {
 
 type Pending = { resolve: (v: any) => void; reject: (e: any) => void; timer: number };
 
-export function useDocumentSync(id: string) {
+export type SyncOptions = {
+  /** Iframe mode: bearer-token auth, token-based WebSocket, no REST content endpoint. */
+  embed?: { onTokenNeeded: () => void };
+  events?: {
+    onSaved?: (e: { revision: number }) => void;
+    onSaveError?: (e: { code: string; message: string }) => void;
+  };
+};
+
+const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
+
+export function useDocumentSync(id: string, opts: SyncOptions = {}) {
+  const optsRef = useRef(opts);
+  optsRef.current = opts;
+  const embedMode = !!opts.embed;
   const [load, setLoad] = useState<{ state: "loading" | "ready" | "error"; error: string }>({ state: "loading", error: "" });
   const [doc, setDoc] = useState<LoadedDoc | null>(null);
   const [conn, setConn] = useState<Conn>("connecting");
@@ -64,6 +78,8 @@ export function useDocumentSync(id: string) {
     reconnectTimer: 0 as number,
     reconnectDelay: 1000,
     version: 0,
+    replaceNext: false,
+    lastError: null as { code: string; message: string } | null,
     workbookRef: (() => null) as () => WorkbookInstance | null,
   });
 
@@ -100,7 +116,7 @@ export function useDocumentSync(id: string) {
         reject(new ApiError(0, "timeout", "Server tidak merespons."));
       }, 20000);
       s.pending.set(saveId, { resolve, reject, timer });
-      ws.send(JSON.stringify({ req: "save", saveId, baseRevision: base, sheets }));
+      ws.send(JSON.stringify({ req: "save", saveId, baseRevision: base, sheets, ...(s.replaceNext ? { replace: true } : {}) }));
     });
   }, []);
 
@@ -117,12 +133,17 @@ export function useDocumentSync(id: string) {
       let revision: number;
       if (s.ws && s.ws.readyState === WebSocket.OPEN) {
         revision = (await wsSave(payload, s.base)).revision;
+      } else if (embedMode) {
+        throw new ApiError(0, "offline", "Koneksi ke server belum tersedia.");
       } else {
         revision = (await api<{ revision: number }>("PUT", `/documents/${id}/content`, { baseRevision: s.base, sheets: payload })).revision;
       }
       s.base = Math.max(s.base, revision);
       s.inflight = false;
       s.retries = 0;
+      s.replaceNext = false;
+      s.lastError = null;
+      optsRef.current.events?.onSaved?.({ revision });
       if (s.editSeq === seqAtStart) {
         s.dirty = false;
         if (!s.disposed) setSave({ status: "saved", at: new Date() });
@@ -134,6 +155,8 @@ export function useDocumentSync(id: string) {
       s.inflight = false;
       if (s.disposed) return;
       const reason = e?.reason || e?.code;
+      s.lastError = { code: String(reason || "error"), message: e?.message || "Gagal menyimpan." };
+      optsRef.current.events?.onSaveError?.(s.lastError);
       if (reason === "conflict" || e?.status === 409) {
         s.conflictRev = e.revision || e.details?.currentRevision || s.base + 1;
         setSave({ status: "conflict", message: e.message });
@@ -186,7 +209,7 @@ export function useDocumentSync(id: string) {
     const s = r.current;
     s.disposed = false;
     let cancelled = false;
-    api<{ document: any }>("GET", `/documents/${id}`)
+    api<{ document: any }>("GET", embedMode ? "/embed/document" : `/documents/${id}`)
       .then(({ document: d }) => {
         if (cancelled) return;
         s.access = d.access;
@@ -206,7 +229,8 @@ export function useDocumentSync(id: string) {
       if (s.disposed) return;
       setConn("connecting");
       const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-      const ws = new WebSocket(`${proto}//${window.location.host}/ws?doc=${encodeURIComponent(id)}`);
+      const wsUrl = `${proto}//${window.location.host}/ws?doc=${encodeURIComponent(id)}`;
+      const ws = embedMode ? new WebSocket(wsUrl, ["fs-embed", getEmbedToken() || ""]) : new WebSocket(wsUrl);
       s.ws = ws;
       ws.onopen = () => {
         s.reconnectDelay = 1000;
@@ -224,7 +248,8 @@ export function useDocumentSync(id: string) {
         s.pending.clear();
         if (s.disposed) return;
         setConn("offline");
-        if (ev.code === 4401) return void window.location.reload();
+        if (ev.code === 4401 && embedMode) optsRef.current.embed?.onTokenNeeded();
+        else if (ev.code === 4401) return void window.location.reload();
         if (ev.code === 4403 || ev.code === 4404) {
           setLoad({ state: "error", error: ev.code === 4404 ? "Dokumen telah dihapus." : "Akses Anda ke dokumen ini telah dicabut." });
           return;
@@ -282,7 +307,10 @@ export function useDocumentSync(id: string) {
           s.access = msg.access;
           setDoc((d) => (d ? { ...d, access: msg.access } : d));
           return;
+        case "tokenRefreshed":
+          return;
         case "error":
+          if (msg.code === "token_expired") optsRef.current.embed?.onTokenNeeded();
           console.warn("ws:", msg.message);
       }
     }
@@ -340,7 +368,7 @@ export function useDocumentSync(id: string) {
       const s = r.current;
       try {
         if (choice === "reload") {
-          const { document: d } = await api<{ document: any }>("GET", `/documents/${id}`);
+          const { document: d } = await api<{ document: any }>("GET", embedMode ? "/embed/document" : `/documents/${id}`);
           s.conflictRev = 0;
           applyServerState(d.sheets, d.revision, { name: d.name, access: d.access, collaborators: d.collaborators || [] });
         } else {
@@ -370,5 +398,43 @@ export function useDocumentSync(id: string) {
   const setCollaborators = useCallback((collaborators: Collaborator[]) => setDoc((d) => (d ? { ...d, collaborators } : d)), []);
   const getLatest = useCallback(() => r.current.latest, []);
 
-  return { load, doc, conn, save, workbookRef, onOp, onChange, sendSelection, resolveConflict, saveNow, setName, setCollaborators, getLatest };
+  /** Save pending edits and wait until the server has acknowledged them. Rejects if saving fails. */
+  const flush = useCallback(async () => {
+    const s = r.current;
+    for (let i = 0; i < 150; i += 1) {
+      if (s.conflictRev) throw new Error("Konflik versi: selesaikan konflik terlebih dahulu.");
+      if (!s.dirty && !s.inflight) return;
+      if (!s.inflight) await doSave();
+      else await sleep(100);
+      if (!s.inflight && s.dirty && s.lastError && s.lastError.code !== "conflict") {
+        throw new Error(s.lastError.message);
+      }
+    }
+    throw new Error("Penyimpanan belum selesai (timeout).");
+  }, [doSave]);
+
+  const getRevision = useCallback(() => r.current.base, []);
+
+  /** Replace the whole workbook locally (host setData) and persist it. */
+  const replaceAll = useCallback(
+    (sheets: Sheet[]) => {
+      const s = r.current;
+      applyServerState(sheets, s.base);
+      s.latest = sheets;
+      s.dirty = true;
+      s.replaceNext = true;
+      s.editSeq += 1;
+      s.firstDirtyAt = Date.now();
+      setSave({ status: "dirty" });
+      schedule();
+    },
+    [applyServerState, schedule]
+  );
+
+  const refreshToken = useCallback((token: string) => {
+    const ws = r.current.ws;
+    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ req: "refreshToken", token }));
+  }, []);
+
+  return { flush, getRevision, replaceAll, refreshToken, load, doc, conn, save, workbookRef, onOp, onChange, sendSelection, resolveConflict, saveNow, setName, setCollaborators, getLatest };
 }

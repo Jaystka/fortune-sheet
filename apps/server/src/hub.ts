@@ -2,7 +2,9 @@ import type { IncomingMessage, Server } from "http";
 import type { Duplex } from "stream";
 import { WebSocket, WebSocketServer } from "ws";
 import type { Config } from "./config";
+import { ObjectId } from "mongodb";
 import { AuthUser, isSameOrigin, resolveSession } from "./auth";
+import { resolveEmbedToken } from "./embed";
 import type { Database } from "./db";
 import { accessOf, parseId, saveContent, Access } from "./documents";
 import { HttpError } from "./errors";
@@ -21,6 +23,8 @@ type Client = {
   access: Access;
   presences: Presence[];
   alive: boolean;
+  /** Set for iframe sessions authenticated with a short-lived embed token. */
+  embed?: { jti: string };
 };
 
 let seq = 0;
@@ -35,7 +39,11 @@ export class Hub {
   private timer: NodeJS.Timeout;
 
   constructor(private db: Database, private config: Config) {
-    this.wss = new WebSocketServer({ noServer: true, maxPayload: config.maxDocumentBytes + 1024 * 1024 });
+    this.wss = new WebSocketServer({
+      noServer: true,
+      maxPayload: config.maxDocumentBytes + 1024 * 1024,
+      handleProtocols: (protocols) => (protocols.has("fs-embed") ? "fs-embed" : false),
+    });
     this.timer = setInterval(() => this.heartbeat(), 30000);
     this.timer.unref();
   }
@@ -57,17 +65,27 @@ export class Hub {
     const getter = { get: (n: string) => (req.headers[n.toLowerCase()] as string | undefined) };
     if (!origin || !isSameOrigin(this.config, getter, origin)) return reject(socket, 403, "Forbidden");
 
-    const session = await resolveSession(this.db, this.config, req.headers.cookie);
-    if (!session) return reject(socket, 401, "Unauthorized");
+    // Embed sessions authenticate with the token in Sec-WebSocket-Protocol ("fs-embed, <token>"), never in the URL.
+    const protocols = String(req.headers["sec-websocket-protocol"] || "")
+      .split(",")
+      .map((p) => p.trim())
+      .filter(Boolean);
+    const embedToken = protocols[0] === "fs-embed" ? protocols[1] : undefined;
+    const claims = embedToken ? await resolveEmbedToken(this.db, this.config, embedToken) : null;
+    if (embedToken && !claims) return reject(socket, 401, "Unauthorized");
+    const session = claims ? null : await resolveSession(this.db, this.config, req.headers.cookie);
+    if (!session && !claims) return reject(socket, 401, "Unauthorized");
 
     const docId = url.searchParams.get("doc") || "";
+    if (claims && claims.doc !== docId) return reject(socket, 403, "Forbidden");
     let access: Access | null = null;
     try {
       const doc = await this.db.documents.findOne(
         { _id: parseId(docId) },
         { projection: { ownerId: 1, collaborators: 1 } }
       );
-      if (doc) access = accessOf(doc, session.user);
+      if (doc && claims) access = claims.perm === "edit" ? "editor" : "viewer";
+      else if (doc && session) access = accessOf(doc, session.user);
     } catch {
       /* invalid id */
     }
@@ -78,9 +96,12 @@ export class Hub {
         ws,
         id: `c${(seq += 1)}`,
         docId,
-        user: session.user,
-        sessionId: session.sessionId,
-        sessionExpires: session.expiresAt.getTime(),
+        user: claims
+          ? { _id: new ObjectId(), email: `embed:${claims.sub || claims.jti}`, name: claims.name || "Tamu", role: "user" }
+          : session!.user,
+        sessionId: claims ? claims.jti : session!.sessionId,
+        sessionExpires: claims ? claims.exp * 1000 : session!.expiresAt.getTime(),
+        embed: claims ? { jti: claims.jti } : undefined,
         access: access as Access,
         presences: [],
         alive: true,
@@ -132,6 +153,10 @@ export class Hub {
   /** Everything below the session expiry must be re-checked, a socket can outlive a logout. */
   private async stillValid(c: Client): Promise<boolean> {
     if (Date.now() > c.sessionExpires) return false;
+    if (c.embed) {
+      const rec = await this.db.embedSessions.findOne({ _id: c.embed.jti }, { projection: { revoked: 1 } });
+      return !!rec && !rec.revoked;
+    }
     const s = await this.db.sessions.findOne({ _id: c.sessionId }, { projection: { _id: 1 } });
     return !!s;
   }
@@ -143,7 +168,22 @@ export class Hub {
     } catch {
       return send(c.ws, { req: "error", message: "Pesan tidak valid." });
     }
+    if (c.embed && msg.req === "refreshToken") {
+      const claims = typeof msg.token === "string" ? await resolveEmbedToken(this.db, this.config, msg.token) : null;
+      if (!claims || claims.doc !== c.docId || claims.perm !== (c.access === "viewer" ? "view" : "edit")) {
+        send(c.ws, { req: "error", code: "token_invalid", message: "Token embed tidak valid." });
+        return c.ws.close(4401, "invalid token");
+      }
+      c.embed = { jti: claims.jti };
+      c.sessionId = claims.jti;
+      c.sessionExpires = claims.exp * 1000;
+      return send(c.ws, { req: "tokenRefreshed", expiresAt: c.sessionExpires });
+    }
     if (!(await this.stillValid(c))) {
+      if (c.embed && Date.now() > c.sessionExpires) {
+        // keep the socket: the host can still send a fresh token
+        return send(c.ws, { req: "error", code: "token_expired", message: "Token embed kedaluwarsa." });
+      }
       send(c.ws, { req: "error", code: "unauthorized", message: "Sesi berakhir." });
       return c.ws.close(4401, "session expired");
     }
@@ -212,6 +252,8 @@ export class Hub {
           );
           send(c.ws, { req: "saved", saveId, revision: res.revision, updatedAt: res.updatedAt });
           this.broadcast(c, { req: "revision", revision: res.revision, updatedAt: res.updatedAt });
+          // whole-workbook replacement (e.g. host setData): other editors must reload instead of merging
+          if (msg.replace === true) this.broadcast(c, { req: "reload", revision: res.revision });
         } catch (e) {
           if (e instanceof HttpError) {
             const reason = e.status === 409 ? "conflict" : e.status === 413 ? "too_large" : "invalid";

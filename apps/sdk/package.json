@@ -1,0 +1,29 @@
+{
+  "name": "@fortune-sheet/embed-sdk",
+  "version": "1.0.0",
+  "description": "SDK JavaScript/TypeScript untuk menyematkan FortuneSheet (iframe + postMessage) di Vue, Nuxt, React, Next.js, atau JavaScript biasa.",
+  "license": "MIT",
+  "main": "dist/cjs/index.js",
+  "module": "dist/esm/index.js",
+  "types": "dist/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsc -p tsconfig.esm.json && tsc -p tsconfig.cjs.json && tsc -p tsconfig.types.json && node scripts/package-cjs.js",
+    "typecheck": "tsc -p tsconfig.esm.json --noEmit",
+    "test": "tsc -p tsconfig.test.json && node --test dist-test/test/*.test.js"
+  },
+  "devDependencies": {
+    "@types/node": "^20.17.0",
+    "typescript": "^5.6.3"
+  }
+}

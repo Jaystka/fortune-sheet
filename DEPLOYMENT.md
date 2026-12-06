@@ -173,6 +173,19 @@ Hanya aplikasi dengan MongoDB eksternal: `docker compose -f docker-compose.app-o
 
 > Tanpa reverse proxy HTTPS, biarkan `TRUST_PROXY=false` dan `APP_URL=http://…`. Jangan expose aplikasi ke internet tanpa HTTPS karena cookie sesi dan password dikirim lewat jaringan.
 
+## 10b. Mode embed dan Integration API (opsional)
+
+Untuk menyematkan editor di aplikasi lain, tambahkan variabel berikut di tab **Environment** (penjelasan di `EMBEDDING.md` dan `INTEGRATION.md`):
+
+```env
+EMBED_ENABLED=true
+EMBED_ALLOWED_ORIGINS=https://app.example.com
+EMBED_TOKEN_SECRET=<openssl rand -hex 32>
+INTEGRATION_API_KEY=<openssl rand -hex 32>
+```
+
+Pastikan reverse proxy tidak menimpa header `Content-Security-Policy` / `X-Frame-Options` untuk path `/embed*`, dan meneruskan header `Sec-WebSocket-Protocol`. Bundle SDK ikut ter-build di Dockerfile.
+
 ## 11. Pemecahan masalah
 
 | Gejala | Penyebab & solusi |

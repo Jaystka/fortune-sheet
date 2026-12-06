@@ -25,6 +25,8 @@ import {
   summary,
   validateName,
 } from "./documents";
+import { embedAuthMiddleware, frameAncestors, issueEmbedSession, requireOrigin } from "./embed";
+import { createEmbedRouter, createIntegrationRouter } from "./integration";
 import { badRequest, conflict, forbidden, HttpError, notFound, unauthorized } from "./errors";
 import type { Hub } from "./hub";
 import { errFields, log } from "./logger";
@@ -73,9 +75,16 @@ export function createApp(db: Database, config: Config, hubRef: { hub?: Hub }) {
     next();
   });
 
-  app.use((_req, res, next) => {
+  const isEmbedPage = (p: string) => p === "/embed" || p.startsWith("/embed/");
+  app.use((req, res, next) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
-    res.setHeader("X-Frame-Options", "SAMEORIGIN");
+    if (config.embedEnabled && isEmbedPage(req.path)) {
+      // Embeddable page: framing is allowed ONLY for the configured origins (no X-Frame-Options, it cannot express a list).
+      res.setHeader("Content-Security-Policy", `frame-ancestors ${frameAncestors(config)}`);
+    } else {
+      res.setHeader("X-Frame-Options", "SAMEORIGIN");
+      res.setHeader("Content-Security-Policy", "frame-ancestors 'self'");
+    }
     res.setHeader("Referrer-Policy", "same-origin");
     if (config.appUrl?.startsWith("https://")) {
       res.setHeader("Strict-Transport-Security", "max-age=15552000");
@@ -103,6 +112,7 @@ export function createApp(db: Database, config: Config, hubRef: { hub?: Hub }) {
 
   api.use(originCheck(config));
   api.use(authMiddleware(db, config));
+  api.use(embedAuthMiddleware(db, config));
   api.use((req, res, next) => {
     res.setHeader("Cache-Control", "no-store");
     next();
@@ -415,6 +425,29 @@ export function createApp(db: Database, config: Config, hubRef: { hub?: Hub }) {
     })
   );
 
+  api.post(
+    "/documents/:id/embed-session",
+    requireAuth,
+    smallJson,
+    wrap(async (req, res) => {
+      const { doc } = await loadDoc(db, req.params.id, req.user!, "owner");
+      const body = parse(
+        z.object({ permission: z.enum(["view", "edit"]).default("view"), origin: z.string().max(300) }),
+        req.body
+      );
+      const s = await issueEmbedSession(db, config, doc, {
+        permission: body.permission,
+        origin: requireOrigin(body.origin),
+        subject: req.user!._id.toHexString(),
+        name: req.user!.name,
+      });
+      res.status(201).json({ token: s.token, expiresAt: s.expiresAt });
+    })
+  );
+
+  api.use("/integration", createIntegrationRouter(db, config, hubRef));
+  api.use("/embed", createEmbedRouter(db, config));
+
   api.use((_req, _res, next) => next(notFound("Endpoint tidak ditemukan.")));
   app.use("/api", api);
 
@@ -425,7 +458,17 @@ export function createApp(db: Database, config: Config, hubRef: { hub?: Hub }) {
       "/assets",
       express.static(path.join(staticDir, "assets"), { immutable: true, maxAge: "1y", fallthrough: false })
     );
+    // public, non-sensitive SDK bundle: loadable cross-origin as an ES module from the host website
+    app.use("/sdk", (_req, res, next) => {
+      res.setHeader("Access-Control-Allow-Origin", "*");
+      next();
+    });
     app.use(express.static(staticDir, { index: false, maxAge: "1h" }));
+    app.get(["/embed", "/embed/*"], (_req, res, next) => {
+      if (!config.embedEnabled) return next(notFound("Mode embed tidak aktif."));
+      res.setHeader("Cache-Control", "no-cache");
+      res.sendFile(path.join(staticDir, "index.html"));
+    });
     app.get("*", (req, res, next) => {
       if (!req.accepts("html")) return next();
       res.setHeader("Cache-Control", "no-cache");

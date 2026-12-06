@@ -23,7 +23,10 @@ COPY . .
 # the formula parser is a workspace package that must be compiled before the web build
 RUN yarn lerna run build --scope=@fortune-sheet/formula-parser \
  && yarn workspace @fortune-sheet/app-server build \
- && yarn workspace @fortune-sheet/app-web build
+ && yarn workspace @fortune-sheet/app-web build \
+ && node_modules/.bin/tsc -p apps/sdk/tsconfig.esm.json \
+ && mkdir -p apps/web/dist/sdk \
+ && cp apps/sdk/dist/esm/index.js apps/web/dist/sdk/fortunesheet-embed.esm.js
 
 # ---------- 2. production dependencies of the server only ----------
 FROM node:${NODE_VERSION}-bookworm-slim AS deps

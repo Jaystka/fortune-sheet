@@ -14,7 +14,31 @@ export type Config = {
   maxDocumentBytes: number;
   staticDir: string;
   logLevel: "debug" | "info" | "warn" | "error";
+  embedEnabled: boolean;
+  embedAllowedOrigins: string[];
+  embedTokenSecret: string;
+  embedTokenTtlSeconds: number;
+  integrationApiKey: string;
+  /** Development/test only: allow http:// and private-network webhook destinations. */
+  webhookAllowInsecure: boolean;
+  webhookTimeoutMs: number;
 };
+
+export function parseOrigins(v: string | undefined, errors: string[] = []): string[] {
+  const out: string[] = [];
+  for (const raw of (v || "").split(",")) {
+    const t = raw.trim().replace(/\/+$/, "");
+    if (!t) continue;
+    try {
+      const u = new URL(t);
+      if (!["http:", "https:"].includes(u.protocol) || u.origin !== t) throw new Error("bad");
+      out.push(u.origin);
+    } catch {
+      errors.push(`EMBED_ALLOWED_ORIGINS berisi origin tidak valid: "${t}" (format: https://app.example.com tanpa path).`);
+    }
+  }
+  return [...new Set(out)];
+}
 
 const PLACEHOLDERS = new Set([
   "",
@@ -75,6 +99,29 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const logLevel = (env.LOG_LEVEL || "info") as Config["logLevel"];
   if (!["debug", "info", "warn", "error"].includes(logLevel)) errors.push("LOG_LEVEL tidak valid.");
 
+  const embedEnabled = bool(env.EMBED_ENABLED, false);
+  const embedAllowedOrigins = parseOrigins(env.EMBED_ALLOWED_ORIGINS, errors);
+  const embedTokenSecret = env.EMBED_TOKEN_SECRET || "";
+  const embedTokenTtlSeconds = Number(env.EMBED_TOKEN_TTL_SECONDS || 300);
+  const integrationApiKey = env.INTEGRATION_API_KEY || "";
+  if (embedEnabled) {
+    if (embedTokenSecret.length < 32 || PLACEHOLDERS.has(embedTokenSecret.toLowerCase())) {
+      errors.push("EMBED_TOKEN_SECRET wajib diisi minimal 32 karakter acak saat EMBED_ENABLED=true.");
+    }
+    if (!embedAllowedOrigins.length) errors.push("EMBED_ALLOWED_ORIGINS wajib diisi saat EMBED_ENABLED=true.");
+    if (prod && embedAllowedOrigins.some((o) => o.startsWith("http://") && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o))) {
+      errors.push("EMBED_ALLOWED_ORIGINS di production harus memakai https://.");
+    }
+    if (!Number.isInteger(embedTokenTtlSeconds) || embedTokenTtlSeconds < 30 || embedTokenTtlSeconds > 3600) {
+      errors.push("EMBED_TOKEN_TTL_SECONDS harus 30–3600.");
+    }
+  }
+  if (integrationApiKey && (integrationApiKey.length < 32 || PLACEHOLDERS.has(integrationApiKey.toLowerCase()))) {
+    errors.push("INTEGRATION_API_KEY minimal 32 karakter acak (openssl rand -hex 32), atau kosongkan untuk menonaktifkan.");
+  }
+  const webhookAllowInsecure = bool(env.WEBHOOK_ALLOW_INSECURE, false);
+  if (prod && webhookAllowInsecure) errors.push("WEBHOOK_ALLOW_INSECURE tidak boleh aktif di production.");
+
   if (errors.length) {
     throw new Error("Konfigurasi tidak valid:\n - " + errors.join("\n - "));
   }
@@ -96,5 +143,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     maxDocumentBytes: Number(env.MAX_DOCUMENT_BYTES || 12 * 1024 * 1024),
     staticDir: env.STATIC_DIR || "",
     logLevel,
+    embedEnabled,
+    embedAllowedOrigins,
+    embedTokenSecret,
+    embedTokenTtlSeconds,
+    integrationApiKey,
+    webhookAllowInsecure,
+    webhookTimeoutMs: Number(env.WEBHOOK_TIMEOUT_MS || 10000),
   };
 }

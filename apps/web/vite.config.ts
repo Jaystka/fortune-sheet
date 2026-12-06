@@ -9,6 +9,7 @@ export default defineConfig({
   plugins: [react()],
   resolve: {
     alias: {
+      "@engine": path.join(root, "apps/server/src/shared"),
       "@fortune-sheet/core": path.join(root, "packages/core/src"),
       "@fortune-sheet/react": path.join(root, "packages/react/src"),
     },

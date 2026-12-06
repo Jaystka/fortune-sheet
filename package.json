@@ -21,10 +21,11 @@
     "coverage": "jest --coverage",
     "app:dev:server": "yarn workspace @fortune-sheet/app-server dev",
     "app:dev:web": "yarn workspace @fortune-sheet/app-web dev",
-    "app:build": "yarn workspace @fortune-sheet/app-server build && yarn workspace @fortune-sheet/app-web build",
+    "app:build": "yarn workspace @fortune-sheet/app-server build && yarn workspace @fortune-sheet/app-web build && (cd apps/sdk && npm run build)",
     "app:typecheck": "yarn workspace @fortune-sheet/app-server typecheck && yarn workspace @fortune-sheet/app-web typecheck",
-    "app:test": "yarn workspace @fortune-sheet/app-server test",
-    "app:start": "node apps/server/dist/index.js"
+    "app:test": "yarn workspace @fortune-sheet/app-server test && (cd apps/sdk && npm test)",
+    "app:start": "node apps/server/dist/index.js",
+    "app:e2e": "node apps/e2e/embed.e2e.mjs"
   },
   "devDependencies": {
     "@babel/core": "^7.20.7",

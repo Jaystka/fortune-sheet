@@ -1,0 +1,1 @@
+{"compilerOptions":{"target":"ES2019","lib":["ES2019","DOM"],"strict":true,"skipLibCheck":true,"rootDir":"src","module":"ES2020","moduleResolution":"node","outDir":"dist/esm"},"include":["src"]}

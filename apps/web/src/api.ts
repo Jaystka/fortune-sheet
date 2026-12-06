@@ -19,13 +19,23 @@ export type DocSummary = {
 };
 export type Collaborator = { userId: string; email: string; name: string; role: "editor" | "viewer" };
 
+// Embedded mode authenticates with a short-lived bearer token held only in memory (never in the URL or storage).
+let embedToken: string | null = null;
+export const setEmbedToken = (t: string | null) => {
+  embedToken = t;
+};
+export const getEmbedToken = () => embedToken;
+
 export async function api<T = any>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`/api${path}`, {
       method,
       credentials: "same-origin",
-      headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
+      headers: {
+        ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+        ...(embedToken ? { Authorization: `Bearer ${embedToken}` } : {}),
+      },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
   } catch {

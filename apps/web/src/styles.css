@@ -70,3 +70,33 @@ td.actions > * { margin-left: 4px; }
   td.actions { white-space: normal; }
   .doc-title { max-width: 55vw; }
 }
+
+/* ---------- embedded mode ---------- */
+.embed-root { position: relative; height: 100vh; width: 100%; display: flex; flex-direction: column; background: var(--bg); }
+.embed-root.center { justify-content: center; align-items: center; }
+.embed-sheet { flex: 1; min-height: 0; position: relative; }
+.embed-status { position: absolute; right: 12px; bottom: 34px; padding: 2px 10px; font-size: 12px; border-radius: 999px; background: var(--card-bg, #fff); border: 1px solid var(--border); color: var(--muted); z-index: 50; pointer-events: none; }
+.embed-status.failed, .embed-status.conflict { color: var(--red); border-color: var(--red); }
+.send-btn { padding: 0 10px; font-size: 13px; font-weight: 600; color: var(--green); white-space: nowrap; }
+.export-modal { width: min(920px, 96vw); max-height: 92vh; overflow: auto; }
+.export-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-bottom: 10px; }
+.map-wrap { max-height: 220px; overflow: auto; margin-bottom: 10px; }
+.map-wrap input:not([type=checkbox]), .map-wrap select { padding: 4px 6px; width: 100%; }
+.export-counts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+.badge.ok { background: #e1f3e8; color: #15583a; }
+.badge.bad { background: #fdecea; color: #8a1f14; }
+.issues { margin: 6px 0 0; padding-left: 18px; max-height: 140px; overflow: auto; }
+.json-preview { background: #0f1720; color: #d5e1ee; padding: 10px; border-radius: 6px; max-height: 220px; overflow: auto; font-size: 12px; }
+.banner { margin: 0; display: flex; align-items: center; gap: 8px; border-radius: 0; }
+
+/* dark theme (our own chrome + an inverted sheet canvas; the sheet engine has no native dark mode) */
+html[data-theme="dark"] { --bg:#11161c; --border:#2c3641; --text:#e4e9ee; --muted:#93a0ad; --card-bg:#1a212a; color-scheme: dark; }
+html[data-theme="dark"] body { background: var(--bg); color: var(--text); }
+html[data-theme="dark"] .card, html[data-theme="dark"] input, html[data-theme="dark"] select, html[data-theme="dark"] .btn { background: var(--card-bg); color: var(--text); }
+html[data-theme="dark"] .btn.primary { background: var(--green); color: #fff; }
+html[data-theme="dark"] th { background: #202833; }
+html[data-theme="dark"] .alert.error { background: #3a1b18; color: #f3b9b2; }
+html[data-theme="dark"] .alert.ok { background: #16301f; color: #a8dfc0; }
+html[data-theme="dark"] .alert.warn { background: #3a3114; color: #ecd186; }
+html[data-theme="dark"] .embed-sheet { filter: invert(.9) hue-rotate(180deg); }
+html[data-theme="dark"] .embed-sheet img, html[data-theme="dark"] .embed-sheet canvas + img { filter: invert(1) hue-rotate(180deg); }

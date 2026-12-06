@@ -1,0 +1,16 @@
+{
+  "name": "fortune-sheet-vue3-example",
+  "private": true,
+  "type": "module",
+  "scripts": { "dev": "vite", "build": "vue-tsc --noEmit && vite build" },
+  "dependencies": {
+    "@fortune-sheet/embed-sdk": "file:../../apps/sdk",
+    "vue": "^3.5.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^5.2.0",
+    "typescript": "^5.6.3",
+    "vite": "^5.4.11",
+    "vue-tsc": "^2.1.10"
+  }
+}
